@@ -7,8 +7,33 @@ const MIGRATIONS = [
     db.createObjectStore('sleep', { keyPath: 'date' });
     db.createObjectStore('activities', { keyPath: 'id' }).createIndex('date', 'date');
     db.createObjectStore('water', { keyPath: 'id' }).createIndex('date', 'date');
+  },
+  db => { // v2: adds only, existing stores are untouched
+    db.createObjectStore('cycles', { keyPath: 'id' });
+    db.createObjectStore('journal', { keyPath: 'id' }).createIndex('date', 'date');
+  },
+  db => { // v3: adds only
+    db.createObjectStore('routine', { keyPath: 'date' });
+    db.createObjectStore('muscles', { keyPath: 'date' });
+    for (const s of ['meals', 'money', 'events']) db.createObjectStore(s, { keyPath: 'id' }).createIndex('date', 'date');
+    db.createObjectStore('goals', { keyPath: 'id' });
   }
 ];
+// Photos, audio and files can sit inside arrays, so encode and decode at any depth.
+async function encodeBlobs(v) {
+  if (v instanceof Blob) return { __blob: await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(v); }) };
+  if (Array.isArray(v)) return Promise.all(v.map(encodeBlobs));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await encodeBlobs(x); return o; }
+  return v;
+}
+async function decodeBlobs(v) {
+  if (Array.isArray(v)) return Promise.all(v.map(decodeBlobs));
+  if (v && typeof v === 'object') {
+    if (v.__blob) return (await fetch(v.__blob)).blob();
+    const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await decodeBlobs(x); return o;
+  }
+  return v;
+}
 const DB_VERSION = MIGRATIONS.length;
 let dbPromise;
 function openDB() {
@@ -33,12 +58,7 @@ const DB = {
   async export() {
     const db = await openDB(), data = {};
     for (const s of db.objectStoreNames) {
-      data[s] = await Promise.all((await this.all(s)).map(async rec => {
-        const out = { ...rec };
-        for (const [k, v] of Object.entries(out))
-          if (v instanceof Blob) out[k] = { __blob: await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(v); }) };
-        return out;
-      }));
+      data[s] = await encodeBlobs(await this.all(s));
     }
     return { app: DB_NAME, version: DB_VERSION, exportedAt: new Date().toISOString(), data };
   },
@@ -48,11 +68,7 @@ const DB = {
     const db = await openDB();
     const names = [...db.objectStoreNames].filter(s => Array.isArray(file.data[s]));
     const decoded = {};
-    for (const s of names) decoded[s] = await Promise.all(file.data[s].map(async rec => {
-      const out = { ...rec };
-      for (const [k, v] of Object.entries(out)) if (v && v.__blob) out[k] = await (await fetch(v.__blob)).blob();
-      return out;
-    }));
+    for (const s of names) decoded[s] = await decodeBlobs(file.data[s]);
     const tx = db.transaction(names, 'readwrite'); // one transaction: all or nothing
     let added = 0;
     try {
