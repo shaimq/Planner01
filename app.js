@@ -66,13 +66,17 @@ function periodForm(p = { start: day, end: '' }) {
     });
 }
 
-let noteTimer, pendingNote;
-async function flushNote() {
-  clearTimeout(noteTimer); const n = pendingNote; if (!n) return; pendingNote = null;
-  const id = 'day-' + n.date, old = await DB.get('journal', id) || {};
-  if (n.text.trim() || old.tags || old.images?.length || old.audio) await DB.put('journal', { ...old, id, date: n.date, text: n.text, updatedAt: Date.now() });
-  else await DB.del('journal', id);
-}
+// The unfinished self talk entry is kept on the device until Done is pressed.
+const emptyDraft = () => ({ text: '', tags: '', images: [], audio: null });
+let draft = emptyDraft(), draftTimer, draftDirty = false, recorder = null;
+function touchDraft() { draftDirty = true; clearTimeout(draftTimer); draftTimer = setTimeout(flushNote, 300); }
+async function flushNote() { clearTimeout(draftTimer); if (!draftDirty) return; draftDirty = false; await saveSetting('talkDraft', draft); }
+const loadDraft = async () => { draft = { ...emptyDraft(), ...await setting('talkDraft') }; };
+const composer = (tags) => `<textarea id="st-text" class="lined" dir="auto" rows="7" placeholder="Write anything…">${esc(draft.text)}</textarea>
+  ${draft.images.map((b, i) => `<div class="row"><img class="photo small" src="${blobURL(b)}" alt=""><button class="link" data-act="draft-remove" data-i="${i}">Remove</button></div>`).join('')}
+  ${draft.audio ? `<audio controls src="${blobURL(draft.audio)}"></audio><button class="link" data-act="draft-remove" data-i="audio">Remove recording</button>` : ''}
+  ${tags ? `<label>Tags (separate with commas)<input id="st-tags" dir="auto" value="${esc(draft.tags)}"></label>` : ''}
+  <div class="grid four"><label class="btn">📷<span>Camera</span><input type="file" accept="image/*" capture="environment" data-draft hidden></label><label class="btn">🖼<span>Image</span><input type="file" accept="image/*" multiple data-draft hidden></label><button class="btn" data-act="voice">${recorder ? '■<span>Stop</span>' : '🎙<span>Record</span>'}</button><button class="btn done" data-act="done">✓<span>Done</span></button></div>`;
 
 const QUOTES = ['Small steps still move you forward.', 'You are allowed to begin again, as many times as you need.', 'Be as kind to yourself as you are to others.', 'Progress, not perfection.', 'One thing at a time is enough.', 'Your pace is a good pace.', 'Rest is part of the work.', 'You have done hard things before.', 'Today deserves a gentle start.', 'What you water grows.', 'Choose one thing and give it your heart.', 'You are becoming, little by little.', 'Softness is also strength.', 'A done little beats a perfect never.', 'Celebrate the quiet wins.', 'Your effort counts, even when unseen.', 'Make room for joy today.', 'Start where you are.', 'Breathe first, then begin.', 'Curiosity will carry you far.', 'You deserve your own patience.'];
 
@@ -123,6 +127,42 @@ async function render() {
 const ROUTINE = [['faceAM', 'Face wash AM', 'face'], ['teethAM', 'Brush AM', 'tooth'], ['facePM', 'Face wash PM', 'face'], ['flossPM', 'Floss & brush PM', 'tooth'],
   ['mag', 'Magnesium glycinate', 'pill'], ['multi', 'Multi vitamin', 'pill'], ['iron', 'Iron pill', 'pill'], ['qigong', 'Qi Gong', 'qi'], ['lymph', 'Lymphatic drainage', 'lym']];
 const ICONS = { face: '<circle cx="12" cy="12" r="9"/><path d="M8 10h.1M16 10h.1M8.5 15q3.5 3 7 0"/>', tooth: '<path d="M7 3c-3 0-4 3-3 7l2 5c1 6 3 7 4 3 .5-3 3.5-3 4 0 1 4 3 3 4-3l2-5c1-4 0-7-3-7-2 0-3 1-5 1S9 3 7 3z"/>', pill: '<rect x="3" y="8.5" width="18" height="7" rx="3.5" transform="rotate(-40 12 12)"/><path d="M9.7 9.3l5 5.5"/>', qi: '<circle cx="12" cy="12" r="9"/><path d="M12 3c6 2 5 8 0 9s-6 7 0 9"/>', lym: '<path d="M3 8q3-3 6 0t6 0 6 0M3 13q3-3 6 0t6 0 6 0M3 18q3-3 6 0t6 0 6 0"/>', star: '<path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6L3.400 9.400l6-.8z"/>' };
+Object.assign(ICONS, {
+  heart: '<path d="M12 20S3 14.5 3 8.5C3 4 9 3 12 7c3-4 9-3 9 1.500C21 14.500 12 20 12 20z"/>',
+  drop: '<path d="M12 3s7 7.500 7 12a7 7 0 01-14 0c0-4.500 7-12 7-12z"/>',
+  shower: '<path d="M5 21V7a4 4 0 018 0M9 11a5 5 0 0110 0zM11 14v1M15 14v1M19 14v1M12 18v1M16 18v1"/>',
+  glove: '<path d="M7 21v-4l-3-6q1-2 3 0l1 2V5q1.500-2 3 0v6-7q1.500-2 3 0v7-6q1.500-2 3 0v8-3q1.500-2 3 0v6q0 3-3 5v0z"/>',
+  book: '<path d="M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1zM12 6v14"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+  moon: '<path d="M20 14A9 9 0 1110 4a7 7 0 0010 10z"/>',
+  leaf: '<path d="M5 19C4 9 11 4 20 4c0 10-6 16-15 15zM5 19l9-9"/>',
+  flower: '<circle cx="12" cy="12" r="2.500"/><circle cx="12" cy="6" r="3.300"/><circle cx="17.500" cy="10" r="3.300"/><circle cx="15.500" cy="16.500" r="3.300"/><circle cx="8.500" cy="16.500" r="3.300"/><circle cx="6.500" cy="10" r="3.300"/>',
+  cup: '<path d="M4 9h13v6a5 5 0 01-5 5H9a5 5 0 01-5-5zM17 11h1a3 3 0 010 6h-1M8 3v3M12 3v3"/>',
+  apple: '<path d="M12 8C8 5 3 7 4 13s5 9 8 7c3 2 7-1 8-7s-4-8-8-5zM12 8q0-4 3-5"/>',
+  dumbbell: '<path d="M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12"/>',
+  walk: '<circle cx="13" cy="4" r="2"/><path d="M12 8l-2 7 4 3 1 4M10 15l-3 7M12 8l4 4h3M12 8l-4 2-1 4"/>',
+  pen: '<path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4"/>',
+  broom: '<path d="M20 3l-8 9M9 10l6 5-3 6-9-6q4 0 6-5zM7 17l2-2"/>',
+  bed: '<path d="M3 20V6M3 16h18v4M21 16v-3a3 3 0 00-3-3h-7v6"/><circle cx="7" cy="12" r="2"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  comb: '<path d="M3 7h18v5H3zM6 12v6M9 12v6M12 12v6M15 12v6M18 12v6"/>',
+  bottle: '<path d="M10 2h4v4l2 3v11a2 2 0 01-2 2h-4a2 2 0 01-2-2V9l2-3zM8 13h8"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2.500"/><path d="M11 18h2M3 3l18 18"/>',
+  lotus: '<path d="M12 19c-4-3-4-9 0-14 4 5 4 11 0 14zM12 19C6 19 3 15 3 10c5 0 8 4 9 9zM12 19c6 0 9-4 9-9-5 0-8 4-9 9z"/>',
+  check: '<path d="M4 13l5 5L20 6"/>'
+});
+function routineForm(item) {
+  const cur = item?.icon || 'star';
+  openSheet(item ? 'Edit routine item' : 'Add to my routine', `<label>Name<input name="name" dir="auto" autocomplete="off" value="${esc(item?.name)}" required></label>
+    <label>Choose an icon</label><div class="icons">${Object.keys(ICONS).map(k => `<label><input type="radio" name="icon" value="${k}" ${k === cur ? 'checked' : ''}><svg viewBox="0 0 24 24" aria-label="${k}">${ICONS[k]}</svg></label>`).join('')}</div>
+    ${item ? `<button type="button" class="link" data-act="del-routine" data-id="${item.id}">Remove this item</button>` : ''}`,
+    async f => {
+      const name = f.name.trim(); if (!name) return 'Enter a name';
+      const list = await setting('routineCustom') || [], rec = { id: item?.id || 'c-' + uid(), name, icon: f.icon || 'star' };
+      await saveSetting('routineCustom', item ? list.map(x => x.id === item.id ? rec : x) : [...list, rec]);
+    });
+}
 const ROUTINE_COLORS = ['#e39aac', '#7fa3bd', '#8e6c9e', '#4f8a8b', '#7c8f6a', '#c9973f', '#9c2745', '#5f7f5c', '#6677a8'];
 
 const MUSCLES = { quads: 'Quads', glutes: 'Glutes', hips: 'Hips', knees: 'Knees', abs: 'Abs', obliques: 'Obliques', chest: 'Chest', delts: 'Shoulders', biceps: 'Biceps', triceps: 'Triceps', forearms: 'Forearms', calves: 'Calves', traps: 'Traps', lats: 'Back', lowerback: 'Lower back', hamstrings: 'Hamstrings' };
@@ -138,9 +178,10 @@ function figures(list) {
     <div class="chips">${list.map(m => `<button class="on" data-act="muscle" data-m="${m}">${MUSCLES[m]} ×</button>`).join('') || '<span class="muted">Tap the muscles you trained.</span>'}</div>`;
 }
 
+const DENSITY = Object.fromEntries([...['olive oil', 'oil', 'زيت', 'زيت زيتون'].map(n => [normFood(n), .91]), ...['honey', 'عسل'].map(n => [normFood(n), 1.42])]);
 const SLOTS = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 function mealTotals(items) {
-  const rows = items.map(i => { const v = FOOD_MAP.get(normFood(i.name)); return { ...i, v: v && v.map(x => x * i.g / 100) }; });
+  const rows = items.map(i => { const n = normFood(i.name), v = FOOD_MAP.get(n), grams = i.unit === 'ml' ? i.g * (DENSITY[n] || 1) : i.g; return { ...i, v: v && v.map(x => x * grams / 100) }; });
   const total = [0, 1, 2, 3].map(k => rows.reduce((a, r) => a + (r.v ? r.v[k] : 0), 0));
   return { rows, total, unknown: rows.filter(r => !r.v).length };
 }
@@ -150,34 +191,36 @@ async function mealsHTML() {
   return `<section class="card"><h2>Meals</h2>${SLOTS.map(slot => {
     const m = meals.find(x => x.slot === slot);
     if (!m) return `<div class="meal"><div class="row"><h3>${slot}</h3><button data-act="meal" data-slot="${slot}" aria-label="Add ${slot}">+</button></div></div>`;
-    const t = mealTotals(m.items);
-    return `<div class="meal"><div class="row"><h3>${slot}</h3><span><button class="link" data-act="meal" data-slot="${slot}">Edit</button><button class="link" data-act="del-meal" data-id="${m.id}">Delete</button></span></div>
+    const t = mealTotals(m.items), key = `meal-${day}-${slot}`;
+    return `<details class="meal" data-fold="${key}" ${unfolded.has(key) ? 'open' : ''}><summary><h3>${slot} <span class="tick">✓</span></h3></summary>
       ${m.name ? `<p dir="auto"><b>${esc(m.name)}</b></p>` : ''}${m.photo ? `<img class="photo" src="${blobURL(m.photo)}" alt="Meal photo"><button class="link" data-act="del-photo" data-id="${m.id}">Delete photo</button>` : ''}
       ${t.rows.length ? `<table><tr><th>Ingredient<th>Cal<th>Protein g<th>Carbs g<th>Fat g</tr>
-        ${t.rows.map(r => `<tr><td dir="auto">${esc(r.name)} · ${r.g}g${r.v ? cells(r.v) : '<td colspan="4" class="muted">not in food list'}</tr>`).join('')}
+        ${t.rows.map(r => `<tr><td dir="auto">${esc(r.name)} · ${r.g}${r.unit || 'g'}${r.v ? cells(r.v) : '<td colspan="4" class="muted">not in food list'}</tr>`).join('')}
         <tr><td><b>Total</b>${cells(t.total)}</tr></table>
-        <p class="muted small">Estimated values.${t.unknown ? ` ${t.unknown} ingredient(s) not counted.` : ''}</p>` : ''}</div>`;
+        <p class="muted small">Estimated values.${t.unknown ? ` ${t.unknown} ingredient(s) not counted.` : ''}</p>` : ''}
+      <button class="link" data-act="meal" data-slot="${slot}">Edit</button><button class="link" data-act="del-meal" data-id="${m.id}">Delete</button></details>`;
   }).join('')}</section>`;
 }
-const itemRow = (i = {}) => `<div class="item"><input name="iname" list="foodlist" dir="auto" autocomplete="off" placeholder="Ingredient" value="${esc(i.name)}"><input name="igram" inputmode="decimal" placeholder="g" value="${i.g ?? ''}"></div>`;
+const itemRow = (i = {}) => `<div class="item"><input name="iname" list="foodlist" dir="auto" autocomplete="off" placeholder="Ingredient" value="${esc(i.name)}"><input name="igram" inputmode="decimal" placeholder="Amount" value="${i.g ?? ''}"><select name="iunit" aria-label="Unit">${['g', 'ml'].map(u => `<option ${u === (i.unit || 'g') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`;
 async function mealForm(slot) {
   const date = day, id = date + '|' + slot, m = await DB.get('meals', id) || { items: [] };
   openSheet(slot, `<label>Meal name<input name="name" dir="auto" value="${esc(m.name)}"></label>
-    <label>Ingredients and weight (grams)</label><div id="items">${(m.items.length ? m.items : [{}]).map(itemRow).join('')}</div>
+    <label>Ingredients and amount (g or ml)</label><div id="items">${(m.items.length ? m.items : [{}]).map(itemRow).join('')}</div>
     <button type="button" class="link" data-act="add-item">+ Add ingredient</button>
     <datalist id="foodlist">${FOODS.flatMap(f => f.names).map(n => `<option value="${n}">`).join('')}</datalist>
     <label>Meal photo (optional)<input name="photo" type="file" accept="image/*"></label>`,
     async (f, form) => {
-      const names = [...form.querySelectorAll('[name=iname]')], grams = [...form.querySelectorAll('[name=igram]')], items = [];
+      const names = [...form.querySelectorAll('[name=iname]')], grams = [...form.querySelectorAll('[name=igram]')], units = [...form.querySelectorAll('[name=iunit]')], items = [];
       for (let k = 0; k < names.length; k++) {
         const name = names[k].value.trim(), g = num(grams[k].value);
         if (!name && !grams[k].value.trim()) continue;
-        if (!name || !(g > 0)) return 'Each ingredient needs a name and a weight';
-        items.push({ name, g });
+        if (!name || !(g > 0)) return 'Each ingredient needs a name and an amount';
+        items.push({ name, g, unit: units[k].value });
       }
       const photo = f.photo?.size ? await shrink(f.photo) : m.photo;
       if (!items.length && !f.name.trim() && !photo) return 'Nothing to save';
       await DB.put('meals', { id, date, slot, name: f.name.trim(), items, ...(photo ? { photo } : {}) });
+      unfolded.delete(`meal-${date}-${slot}`);
     });
 }
 async function shrink(file) {
@@ -210,7 +253,7 @@ async function todayHTML() {
   if (followToday) day = today;
   const h = now.getHours(), greet = h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening';
   const d = parse(day), [mi, mn] = moon(day === today ? now : d);
-  const [s, sg, wg, glass, custom, mus, goals, note] = await Promise.all([daySummary(day), setting('stepGoal'), setting('waterGoal'), setting('glass'), setting('routineCustom'), DB.get('muscles', day), DB.all('goals'), DB.get('journal', 'day-' + day)]);
+  const [s, sg, wg, glass, custom, mus, goals] = await Promise.all([daySummary(day), setting('stepGoal'), setting('waterGoal'), setting('glass'), setting('routineCustom'), DB.get('muscles', day), DB.all('goals')]);
   const count = ids => ids.filter(i => s.done[i]).length;
   const items = [['Steps', `${s.steps.toLocaleString('en')} / ${sg.toLocaleString('en')}`, Math.min(s.steps / sg, 1), '#eab8c0'],
     ['Face & teeth', `${count(['faceAM', 'teethAM', 'facePM', 'flossPM'])} / 4`, count(['faceAM', 'teethAM', 'facePM', 'flossPM']) / 4, '#c48590'],
@@ -218,14 +261,14 @@ async function todayHTML() {
     ['Vitamins', `${count(['mag', 'multi', 'iron'])} / 3`, count(['mag', 'multi', 'iron']) / 3, '#e9dcb8']];
   const ws = weekStart(day), we = addDays(ws, 6);
   const weekGoals = goals.filter(g => g.start <= we && (!g.end || g.end >= ws));
-  const routine = [...ROUTINE, ...(custom || []).map(c => [c.id, c.name, 'star'])];
+  const routine = [...ROUTINE, ...(custom || []).map(c => [c.id, c.name, ICONS[c.icon] ? c.icon : 'star'])];
   s.water.sort((a, b) => a.at - b.at);
   return `
-  <p class="kicker">My planner · ${d.getFullYear()}</p>
+  <p class="kicker">My planner</p>
   <h1>${greet}</h1>
   <p class="quote">“${QUOTES[Math.floor((parse(today) - new Date(now.getFullYear(), 0, 1)) / 864e5) % QUOTES.length]}”</p>
   <div class="row datebar"><button class="arrow" data-act="prev" aria-label="Previous day">←</button>
-    <label style="margin:0;text-align:center"><b>${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</b>
+    <label class="datepick"><b>${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</b>
     <input type="date" id="pick" value="${day}" aria-label="Choose date"></label>
     <button class="arrow" data-act="next" aria-label="Next day">→</button></div>
   <div class="grid" style="margin:12px 0 22px"><div class="chip" id="weather">${day === today ? 'Loading weather…' : 'Weather shows for today only'}</div>
@@ -252,7 +295,7 @@ async function todayHTML() {
 
   <section class="card"><h2>Daily routine</h2><div class="rgrid">
     ${routine.map((r, i) => `<div><button class="o${s.done[r[0]] ? ' on' : ''}" style="--c:${ROUTINE_COLORS[i % ROUTINE_COLORS.length]}" data-act="routine" data-id="${r[0]}" aria-pressed="${!!s.done[r[0]]}" aria-label="${esc(r[1])}"><svg viewBox="0 0 24 24">${ICONS[r[2]]}</svg></button><span dir="auto">${esc(r[1])}</span>
-      ${r[0].startsWith('c-') ? `<button class="link small" data-act="del-routine" data-id="${r[0]}">Remove</button>` : ''}</div>`).join('')}
+      ${r[0].startsWith('c-') ? `<button class="link small" data-act="edit-routine" data-id="${r[0]}">Edit</button>` : ''}</div>`).join('')}
     <div><button class="o add" data-act="add-routine" aria-label="Add to routine">+</button><span>Add</span></div></div></section>
 
   <section class="card"><h2>Sleep</h2>
@@ -265,27 +308,29 @@ async function todayHTML() {
     ${s.water.map(w => `<div class="entry row"><span>${new Date(w.at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })} · ${w.ml} ml</span>
       <span><button class="link" data-act="edit-water" data-id="${w.id}">Edit</button><button class="link" data-act="del-water" data-id="${w.id}">Delete</button></span></div>`).join('')}`)}
 
-  ${fold('talk', 'Self talk', `<textarea id="selftalk" data-date="${day}" dir="auto" rows="7" placeholder="Write anything…">${esc(note?.text)}</textarea><p class="muted">Saves automatically for this day.</p>`)}`;
+  ${fold('talk', 'Self talk', `${composer(false)}<button class="wide" data-act="go" data-page="selftalk">Open Self talk folder</button>`)}`;
 }
 
-async function loadHeadingFont() {
-  const blob = await setting('headingFont'); if (!blob) return false;
-  try { const f = new FontFace('Behowled', await blob.arrayBuffer()); await f.load(); document.fonts.add(f); document.documentElement.classList.add('hfont'); return true; }
-  catch { return false; }
+const FONTS = [['headingFont', 'Behowled', 'Headings', 'hfont'], ['greyFont', 'UserGrey', 'Small grey text', 'gfont'], ['bodyFont', 'UserBody', 'Small black text', 'bfont']];
+async function loadFont([key, family, , cls]) {
+  const blob = await setting(key); if (!blob) return;
+  try { const face = new FontFace(family, await blob.arrayBuffer()); await face.load(); [...document.fonts].filter(x => x.family.replace(/"/g, '') === family).forEach(x => document.fonts.delete(x)); document.fonts.add(face); document.documentElement.classList.add(cls); }
+  catch {}
 }
-async function addHeadingFont(input) {
-  const file = input.files[0]; if (!file) return;
+const loadFonts = () => Promise.all(FONTS.map(loadFont));
+async function addFont(input) {
+  const file = input.files[0], font = FONTS.find(f => f[0] === input.dataset.font); if (!file || !font) return;
   try { await new FontFace('Check', await file.arrayBuffer()).load(); }
   catch { input.value = ''; return toast('That is not a font file'); }
-  await saveSetting('headingFont', new Blob([await file.arrayBuffer()], { type: 'font/ttf' }));
-  await loadHeadingFont(); toast('Saved'); render();
+  await saveSetting(font[0], new Blob([await file.arrayBuffer()], { type: 'font/ttf' }));
+  await loadFont(font); toast('Saved'); render();
 }
 
 async function settingsHTML() {
   const [sg, wg, glass, city, last, theme] = await Promise.all(['stepGoal', 'waterGoal', 'glass', 'city', 'lastBackup', 'theme'].map(setting));
   const field = (k, label, v) => `<label>${label}<input type="number" inputmode="numeric" min="1" data-setting="${k}" value="${v}"></label>`;
   const preset = [1000, 2000, 3000, 4000];
-  const font = await setting('headingFont');
+  const added = await Promise.all(FONTS.map(f => setting(f[0])));
   return `<h1>Settings</h1><p class="muted" style="margin-bottom:20px">Changes save automatically.</p>
   <section class="card"><h2>Appearance</h2>
     <button class="wide primary" data-act="theme">${theme === 'dark' ? '☀️ Switch to light mode' : '🌙 Switch to dark mode'}</button></section>
@@ -299,9 +344,8 @@ async function settingsHTML() {
   <section class="card"><h2>Weather city</h2><p>${esc(city.name)}</p>
     <label>Search another city<input id="cityq" placeholder="City name"></label>
     <button class="wide" data-act="find-city">Search (needs internet)</button><div id="cities"></div></section>
-  <section class="card"><h2>Heading font</h2>
-    <p class="muted">${font ? 'Your heading font is added.' : 'Choose your font file (.ttf or .otf). It stays on this device.'}</p>
-    <label>${font ? 'Change' : 'Add'} heading font<input type="file" id="fontfile" accept=".ttf,.otf,.woff,.woff2"></label></section>
+  <section class="card"><h2>Fonts</h2><p class="muted">Choose a font file (.ttf or .otf) for each. It stays on this device.</p>
+    ${FONTS.map((f, i) => `<label>${f[2]} ${added[i] ? '· your font is added' : '· default'}<input type="file" data-font="${f[0]}" accept=".ttf,.otf,.woff,.woff2"></label>${added[i] ? `<button class="link" data-act="reset-font" data-id="${f[0]}">Use the default</button>` : ''}`).join('')}</section>
   <section class="card"><h2>Backup</h2>
     <p class="muted">${last ? 'Last export: ' + new Date(last).toLocaleDateString('en-GB') : 'You have not exported a backup yet.'} Save the file in Files or iCloud Drive.</p>
     <button class="primary wide" data-act="export">Export backup (JSON)</button>
@@ -386,7 +430,7 @@ async function chooseImport(input) {
       <button class="link wide" data-act="close">Cancel</button>`;
     sheet.showModal();
     const run = async mode => {
-      try { const n = await DB.import(data, mode); sheet.close(); toast(`Imported ${n} records`); await loadHeadingFont(); render(); }
+      try { const n = await DB.import(data, mode); sheet.close(); toast(`Imported ${n} records`); await loadFonts(); await loadDraft(); render(); }
       catch (e) { alert('Import failed, nothing was changed. ' + e.message); }
     };
     $('[data-act=merge]', sheet).onclick = () => run('merge');
@@ -396,6 +440,7 @@ async function chooseImport(input) {
 }
 
 const actions = {
+  'reset-font': async el => { if (!confirm('Use the default font again?')) return; await DB.del('settings', el.dataset.id); document.documentElement.classList.remove(FONTS.find(f => f[0] === el.dataset.id)[3]); toast('Default font'); render(); },
   go: el => { tab = 'home'; page = el.dataset.page || ''; render(); scrollTo(0, 0); },
   prev: () => shift(-1), next: () => shift(1),
   close: () => sheet.close(),
@@ -407,8 +452,9 @@ const actions = {
   theme: async () => { const t = await setting('theme') === 'dark' ? 'light' : 'dark'; await saveSetting('theme', t); applyTheme(); render(); },
   muscle: async el => { const r = await DB.get('muscles', day) || { date: day, list: [] }, n = el.dataset.m; r.list = r.list.includes(n) ? r.list.filter(x => x !== n) : [...r.list, n]; await DB.put('muscles', r); render(); },
   routine: async el => { const r = await DB.get('routine', day) || { date: day, done: {} }; r.done[el.dataset.id] = !r.done[el.dataset.id]; await DB.put('routine', r); render(); },
-  'add-routine': () => openSheet('Add to my routine', `<label>Name<input name="name" dir="auto" autocomplete="off" required></label>`, async f => { const n = f.name.trim(); if (!n) return 'Enter a name'; await saveSetting('routineCustom', [...await setting('routineCustom') || [], { id: 'c-' + uid(), name: n }]); }),
-  'del-routine': async el => { if (!confirm('Remove this from your routine?')) return; await saveSetting('routineCustom', (await setting('routineCustom') || []).filter(x => x.id !== el.dataset.id)); toast('Removed'); render(); },
+  'add-routine': () => routineForm(),
+  'edit-routine': async el => routineForm((await setting('routineCustom') || []).find(x => x.id === el.dataset.id)),
+  'del-routine': async el => { if (!confirm('Remove this from your routine?')) return; await saveSetting('routineCustom', (await setting('routineCustom') || []).filter(x => x.id !== el.dataset.id)); sheet.close(); toast('Removed'); render(); },
   meal: el => mealForm(el.dataset.slot),
   'add-item': () => { $('#items', sheet).insertAdjacentHTML('beforeend', itemRow()); },
   'del-meal': el => remove('meals', el.dataset.id, 'Delete this meal?'),
@@ -437,7 +483,7 @@ function setDay(d) { day = d; followToday = d === dstr(new Date()); render(); }
 async function remove(s, key, msg) { if (!confirm(msg)) return; await DB.del(s, key); toast('Deleted'); render(); }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; page = ''; render(); scrollTo(0, 0); return; }
+  const t = e.target.closest('[data-tab]'); if (t) { stopRecording().then(() => { tab = t.dataset.tab; page = ''; render(); scrollTo(0, 0); }); return; }
   const a = e.target.closest('[data-act]'); if (a) actions[a.dataset.act]?.(a);
 });
 document.addEventListener('change', async e => {
@@ -448,7 +494,7 @@ document.addEventListener('change', async e => {
     await saveSetting(el.dataset.setting, v); toast('Saved'); render();
   } else if (el.id === 'preset' && el.value !== 'custom') { await saveSetting('waterGoal', +el.value); toast('Saved'); render(); }
   else if (el.id === 'import') chooseImport(el);
-  else if (el.id === 'fontfile') addHeadingFont(el);
+  else if (el.dataset.font) addFont(el);
 });
 // Only redraw when the date has changed, so returning from the camera or file picker never loses the chosen file.
 let shownDate = dstr(new Date());
@@ -456,14 +502,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) retur
 document.addEventListener('change', async e => {
   if (e.target.id !== 'steps') return;
   const t = e.target.value.trim(), n = t === '' ? 0 : num(t); if (Number.isNaN(n)) return toast('Numbers only');
-  await DB.put('days', { date: e.target.dataset.date, steps: Math.round(n) }); toast('Saved'); setTimeout(() => { if (!sheet.open && document.activeElement?.id !== 'selftalk') render(); }, 300);
+  await DB.put('days', { date: e.target.dataset.date, steps: Math.round(n) }); toast('Saved'); setTimeout(() => { if (!sheet.open && document.activeElement?.id !== 'st-text') render(); }, 300);
 });
 addEventListener('pagehide', flushNote);
-document.addEventListener('input', e => {
-  if (e.target.id !== 'selftalk') return;
-  pendingNote = { date: e.target.dataset.date, text: e.target.value };
-  clearTimeout(noteTimer); noteTimer = setTimeout(flushNote, 300);
-});
 document.addEventListener('toggle', e => { const k = e.target.dataset?.fold; if (k) e.target.open ? unfolded.add(k) : unfolded.delete(k); }, true);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

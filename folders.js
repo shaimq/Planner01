@@ -69,21 +69,16 @@ async function healthHTML() {
 }
 
 /* ---------- Self talk ---------- */
-let draft = { text: '', tags: '', images: [], audio: null }, recorder = null;
 const tagList = s => s.split(/[,،#\n]/).map(t => t.trim()).filter(Boolean);
 async function selftalkHTML() {
-  const list = (await DB.all('journal')).map(e => ({ ...e, at: e.at || e.updatedAt || 0 })).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+  const notes = (await DB.all('events')).filter(e => e.kind === 'note').map(e => ({ id: e.id, date: e.date, at: 0, text: e.title, note: true }));
+  const list = [...(await DB.all('journal')).map(e => ({ ...e, at: e.at || e.updatedAt || 0 })), ...notes].sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
   return `${await header('selftalk', 'Self talk')}
-    <section class="card"><textarea id="st-text" class="lined" dir="auto" rows="7" placeholder="Write anything…">${esc(draft.text)}</textarea>
-      ${draft.images.map((b, i) => `<div class="row"><img class="photo small" src="${blobURL(b)}" alt=""><button class="link" data-act="draft-remove" data-i="${i}">Remove</button></div>`).join('')}
-      ${draft.audio ? `<audio controls src="${blobURL(draft.audio)}"></audio><button class="link" data-act="draft-remove" data-i="audio">Remove recording</button>` : ''}
-      <div class="grid three"><button data-act="voice">${recorder ? '■ Stop' : '🎙 Voice'}</button><label class="btn">📷 Camera<input type="file" accept="image/*" capture="environment" data-draft hidden></label><label class="btn">🖼 Image<input type="file" accept="image/*" multiple data-draft hidden></label></div>
-      <label>Tags (separate with commas)<input id="st-tags" dir="auto" value="${esc(draft.tags)}"></label>
-      <button class="primary wide" data-act="save-entry">Save entry</button></section>
-    ${list.map(e => `<section class="card"><p class="kicker">${niceDate(e.date)}${e.at ? ' · ' + new Date(e.at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : ''}</p>
+    <section class="card">${composer(true)}</section>
+    ${list.map(e => `<section class="card"><p class="kicker">${niceDate(e.date)}${e.note ? ' · Calendar note' : e.at ? ' · ' + new Date(e.at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : ''}</p>
       <p class="words" dir="auto">${esc(e.text)}</p>${(e.images || []).map(b => `<img class="photo" src="${blobURL(b)}" alt="">`).join('')}${e.audio ? `<audio controls src="${blobURL(e.audio)}"></audio>` : ''}
       <div class="chips">${(e.tags || []).map(t => `<span class="tag" dir="auto">${esc(t)}</span>`).join('')}</div>
-      <button class="link" data-act="edit-entry" data-id="${e.id}">Edit</button><button class="link" data-act="del-entry" data-id="${e.id}">Delete</button></section>`).join('') || '<p class="muted">No entries yet.</p>'}`;
+      <button class="link" data-act="${e.note ? 'edit-event' : 'edit-entry'}" data-id="${e.id}">Edit</button><button class="link" data-act="${e.note ? 'del-event' : 'del-entry'}" data-id="${e.id}">Delete</button></section>`).join('') || '<p class="muted">No entries yet.</p>'}`;
 }
 
 /* ---------- Money ---------- */
@@ -125,14 +120,38 @@ function moneyForm(r) {
 /* ---------- Goals ---------- */
 const WHEEL = ['#3a2929', '#6e1e34', '#a66f78', '#d8b1b6', '#8c6f72', '#f2e4e0', '#9c4a5c', '#c9a3a8'];
 function wheelSVG(list) {
-  if (!list.length) return '<p class="muted">Your wheel is empty. Tap Edit and write your own goals.</p>';
-  const pt = (a, r) => `${170 + r * Math.cos(a)} ${170 + r * Math.sin(a)}`, step = 2 * Math.PI / list.length;
-  return `<svg class="wheel" viewBox="0 0 340 340">${list.map((n, i) => {
-    const a = -Math.PI / 2 + i * step, b = a + step, mid = a + step / 2, [x, y] = pt(mid, list.length === 1 ? 95 : 100).split(' ');
-    const shape = list.length === 1 ? `<circle cx="170" cy="170" r="150" fill="${WHEEL[0]}"/>` : `<path d="M170 170L${pt(a, 150)}A150 150 0 0 1 ${pt(b, 150)}Z" fill="${WHEEL[i]}" stroke="#fff" stroke-width="4"/>`;
-    return `${shape}<text x="${x}" y="${+y + 4}" style="fill:${[3, 5, 7].includes(i) ? '#3a2929' : '#fff'}">${esc(n.length > 14 ? n.slice(0, 13) + '…' : n)}</text>`;
-  }).join('')}<circle cx="170" cy="170" r="44" fill="#fff" stroke="#3a2929"/><text x="170" y="174" style="fill:#3a2929">My week</text></svg>`;
+  if (!list.length) return '<p class="muted">Your wheel is empty. Add your goals below.</p>';
+  const n = list.length, step = 2 * Math.PI / n, pt = (a, r) => `${170 + r * Math.cos(a)} ${170 + r * Math.sin(a)}`;
+  let colors = list.map((_, i) => i % WHEEL.length);
+  if (n > 1 && colors[n - 1] === colors[0]) colors[n - 1] = 3; // first and last slices touch
+  return `<svg class="wheel" viewBox="0 0 340 340">${list.map((g, i) => {
+    const a = -Math.PI / 2 + i * step, mid = a + step / 2, deg = mid * 180 / Math.PI, [x, y] = pt(mid, 102).split(' ');
+    const fill = [3, 5, 7].includes(colors[i]) ? '#3a2929' : '#fff';
+    const shape = n === 1 ? `<circle cx="170" cy="170" r="150" fill="${WHEEL[0]}"/>` : `<path d="M170 170L${pt(a, 150)}A150 150 0 0 1 ${pt(a + step, 150)}Z" fill="${WHEEL[colors[i]]}" stroke="#fff" stroke-width="${n > 30 ? 1 : 3}"/>`;
+    const label = n > 16 ? String(i + 1) : g.name.length > 14 ? g.name.slice(0, 13) + '…' : g.name;
+    const turn = n > 4 && n <= 16 ? ` transform="rotate(${Math.cos(mid) < 0 ? deg + 180 : deg} ${x} ${y})"` : '';
+    return `${shape}<text x="${n === 1 ? 170 : x}" y="${n === 1 ? 80 : +y + 4}" style="fill:${fill};font-size:${n > 30 ? 8 : n > 10 ? 11 : 13}px"${turn}>${esc(label)}</text>`;
+  }).join('')}<circle cx="170" cy="170" r="44" fill="#fff" stroke="#3a2929"/><text x="170" y="175" style="fill:#3a2929">My goals</text></svg>`;
 }
+// One wheel for all time. Older weekly wheels are read once and left untouched.
+async function getWheel() {
+  const saved = await setting('wheel'); if (saved) return saved;
+  const seen = new Set(), list = [];
+  (await DB.all('settings')).filter(s => s.key.startsWith('wheel-')).sort((a, b) => a.key.localeCompare(b.key))
+    .forEach(s => s.value.forEach(name => { if (!seen.has(name)) { seen.add(name); list.push({ id: uid() + list.length, name }); } }));
+  await saveSetting('wheel', list);
+  return list;
+}
+async function wheelCard(goals) {
+  const all = await getWheel(), same = s => s.trim().toLowerCase();
+  const finished = new Set(goals.filter(g => g.end && g.end <= dstr(new Date())).map(g => same(g.name)));
+  const open = all.filter(g => !g.done && !finished.has(same(g.name))), done = all.filter(g => g.done);
+  return `<section class="card"><h2>My Wheel</h2>${wheelSVG(open)}
+    <div class="addrow"><input id="wheel-new" dir="auto" autocomplete="off" placeholder="New goal"><button class="primary" data-act="wheel-add">+ Add</button></div>
+    ${open.map((g, i) => `<div class="entry row"><span dir="auto">${i + 1}. ${esc(g.name)}</span><span class="nowrap"><button class="link" data-act="wheel-done" data-id="${g.id}">✓ Done</button><button class="link" data-act="wheel-edit" data-id="${g.id}" aria-label="Edit">✎</button><button class="link" data-act="wheel-del" data-id="${g.id}" aria-label="Delete">✕</button></span></div>`).join('')}
+    ${done.length ? `<details class="logp" data-fold="wheeldone" ${unfolded.has('wheeldone') ? 'open' : ''}><summary>Completed (${done.length})</summary>${done.map(g => `<div class="entry row"><span dir="auto">${esc(g.name)}<br><span class="muted">${niceDate(g.done)}</span></span><span class="nowrap"><button class="link" data-act="wheel-undo" data-id="${g.id}">Put back</button><button class="link" data-act="wheel-del" data-id="${g.id}">✕</button></span></div>`).join('')}</details>` : ''}</section>`;
+}
+const changeWheel = async fn => { await saveSetting('wheel', fn(await getWheel())); render(); };
 const goalRow = g => `<div class="entry"><div class="row"><span dir="auto"><b>${esc(g.name)}</b><br><span class="muted">${esc(g.description)}</span><br><span class="muted">${short(g.start)}${g.end ? ' → ' + short(g.end) : ''}${g.hours ? ' · ' + g.hours + ' hours' : ''}</span></span><span class="tag">${g.end && g.end <= dstr(new Date()) ? 'Completed' : 'In progress'}</span></div>
   ${g.notes ? `<p class="words" dir="auto">${esc(g.notes)}</p>` : ''}${g.outcome ? `<p class="words" dir="auto"><span class="muted">Outcome:</span> ${esc(g.outcome)}</p>` : ''}
   ${(g.files || []).map((f, i) => `<div class="row"><button class="link" data-act="file" data-id="${g.id}" data-i="${i}">📎 ${esc(f.name)}</button><button class="link" data-act="del-file" data-id="${g.id}" data-i="${i}">Remove</button></div>`).join('')}
@@ -142,8 +161,8 @@ async function goalsHTML() {
   const goals = (await DB.all('goals')).sort((a, b) => b.start.localeCompare(a.start));
   let body;
   if (m === 'week') {
-    const wheel = await setting('wheel-' + ws) || [], mine = goals.filter(g => g.start <= we && (!g.end || g.end >= ws));
-    body = `${stepper(`${short(ws)} – ${short(we)} ${we.slice(0, 4)}`, 'week')}<section class="card"><h2>Weekly Wheel</h2>${wheelSVG(wheel)}<button class="wide" data-act="wheel">✎ Edit my wheel</button></section>
+    const mine = goals.filter(g => g.start <= we && (!g.end || g.end >= ws));
+    body = `${await wheelCard(goals)}${stepper(`${short(ws)} – ${short(we)} ${we.slice(0, 4)}`, 'week')}
       <section class="card"><h2>This week</h2>${mine.map(goalRow).join('') || '<p class="muted">No goals this week.</p>'}<button class="primary wide" data-act="goal">+ New goal</button></section>`;
   } else if (m === 'records') {
     body = `<section class="card"><h2>Goal records</h2>${goals.map(goalRow).join('') || '<p class="muted">No goals yet.</p>'}<button class="primary wide" data-act="goal">+ New goal</button></section>`;
@@ -177,43 +196,58 @@ async function goalForm(id) {
 }
 
 /* ---------- Calendar ---------- */
+const PHASE_CLASS = { Menstrual: 'pm', Follicular: 'pf', Ovulation: 'po', Luteal: 'pl' };
+// Phase of any date from the recorded periods, plus one predicted cycle ahead.
+function phaseOf(d, cycles, info, len, typical) {
+  let i = -1; cycles.forEach((c, k) => { if (c.start <= d) i = k; }); if (i < 0) return null;
+  const c = cycles[i], after = cycles[i + 1];
+  let length = after ? diffDays(after.start, c.start) : info.length; if (length > 45) length = typical;
+  let n = diffDays(d, c.start) + 1, predicted = false;
+  if (!after && n > length) { n -= length; predicted = true; }
+  if (n > length) return null;
+  const bleed = !predicted && c.end ? diffDays(c.end, c.start) + 1 : len, ov = length - 14;
+  return { n, predicted, name: n <= bleed ? 'Menstrual' : n < ov - 1 ? 'Follicular' : n <= ov + 1 ? 'Ovulation' : 'Luteal' };
+}
 async function calendarHTML() {
   const m = mode.calendar, today = dstr(new Date());
-  const [events, cycles, len] = await Promise.all([DB.all('events'), DB.all('cycles'), setting('periodLength')]);
+  const [events, cycles, len, typical] = await Promise.all([DB.all('events'), DB.all('cycles'), setting('periodLength'), setting('cycleLength')]);
   cycles.sort((a, b) => a.start.localeCompare(b.start));
   const last = cycles[cycles.length - 1], info = last ? await cycleInfo(last.start) : null, next = info?.next;
-  const recorded = d => cycles.some(c => d >= c.start && d <= (c.end || addDays(c.start, len - 1)));
-  const expected = d => next && d >= next && d <= addDays(next, len - 1);
+  const phase = d => info && phaseOf(d, cycles, info, len, typical);
   const logged = new Set();
   for (const s of ['activities', 'water', 'sleep', 'meals', 'journal', 'days', 'routine']) (await DB.all(s)).forEach(r => logged.add(r.date));
   const grid = month => {
     const dates = monthDays(month), lead = (parse(dates[0]).getDay() + 1) % 7;
     return `<div class="cal">${['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(d => `<small>${d}</small>`).join('')}${'<span></span>'.repeat(lead)}${dates.map(d => {
-      const ev = events.filter(e => e.date === d);
-      return `<button class="${d === ref ? 'sel ' : ''}${d === today ? 'today ' : ''}${recorded(d) ? 'rec' : expected(d) ? 'exp' : ''}" data-act="pick-day" data-d="${d}">${+d.slice(8)}<i>${ev.some(e => e.kind === 'event') ? '<em class="e"></em>' : ''}${ev.some(e => e.kind === 'note') ? '<em class="n"></em>' : ''}${logged.has(d) ? '<em class="l"></em>' : ''}</i></button>`;
+      const ev = events.filter(e => e.date === d), p = phase(d);
+      return `<button class="${p ? PHASE_CLASS[p.name] : ''} ${p?.predicted ? 'guess' : ''} ${d === ref ? 'sel' : ''} ${d === today ? 'today' : ''}" data-act="pick-day" data-d="${d}">${+d.slice(8)}<i>${ev.some(e => e.kind === 'event') ? '<em class="e"></em>' : ''}${ev.some(e => e.kind === 'note') ? '<em class="n"></em>' : ''}${logged.has(d) ? '<em class="l"></em>' : ''}</i></button>`;
     }).join('')}</div>`;
   };
   const s = await daySummary(ref), mine = events.filter(e => e.date === ref).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  const summary = [s.steps ? s.steps.toLocaleString('en') + ' steps' : '', s.acts.length ? s.acts.length + ' exercise' : '', s.ml ? (s.ml / 1000).toFixed(2) + ' L water' : '', s.sleep ? 'sleep ' + hm(s.sleep.minutes) : ''].filter(Boolean).join(' · ');
-  const dayCard = `<section class="card"><h2>${parse(ref).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}</h2>
+  const talks = (await DB.byDate('journal', ref)).length, p = phase(ref);
+  const summary = [s.steps ? s.steps.toLocaleString('en') + ' steps' : '', s.acts.length ? s.acts.length + ' exercise' : '', s.ml ? (s.ml / 1000).toFixed(2) + ' L water' : '', s.sleep ? 'sleep ' + hm(s.sleep.minutes) : '', talks ? talks + ' self talk' : ''].filter(Boolean).join(' · ');
+  const details = `<div class="daybox"><h3>${parse(ref).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+    ${p ? `<p class="phasetag ${PHASE_CLASS[p.name]}"><b>${p.predicted && p.name === 'Menstrual' ? 'Estimated period' : p.name + ' phase'}</b> · cycle day ${p.n} (estimate)</p><p class="muted small">${PHASES[p.name][1]}</p>` : ''}
     ${mine.map(e => `<div class="entry"><span class="muted">${e.kind === 'event' ? 'Event' : 'Note'}${e.time ? ' · ' + e.time : ''}</span><p class="words" dir="auto">${esc(e.title)}</p><button class="link" data-act="edit-event" data-id="${e.id}">Edit</button><button class="link" data-act="del-event" data-id="${e.id}">Delete</button></div>`).join('')}
-    ${summary ? `<div class="entry"><span class="muted">Daily entry</span><p>${summary}</p></div>` : ''}
-    <div class="grid"><button data-act="event" data-kind="event">+ Event</button><button data-act="event" data-kind="note">+ Note</button></div></section>`;
+    ${summary ? `<div class="entry"><span class="muted">That day</span><p>${summary}</p></div>` : ''}
+    ${!mine.length && !summary ? '<p class="muted">Nothing on this day yet.</p>' : ''}
+    <div class="grid"><button data-act="event" data-kind="event">+ Add event</button><button data-act="event" data-kind="note">+ Add note</button></div></div>`;
+  const legend = `<div class="phases">${Object.keys(PHASES).map(n => `<div><span class="${PHASE_CLASS[n]}"></span><b>${n}</b><br><small class="muted">${{ Menstrual: 'Period days', Follicular: 'After the period, energy often rises', Ovulation: 'Middle of the cycle', Luteal: 'Before the next period' }[n]}</small></div>`).join('')}</div><p class="muted small">Dashed border = predicted. All phases are estimates, not for contraception or medical decisions.</p>`;
   let body;
-  if (m === 'year') body = `${stepper(ref.slice(0, 4), 'year')}${Array.from({ length: 12 }, (_, i) => `${ref.slice(0, 4)}-${String(i + 1).padStart(2, '0')}-01`).map(x => `<section class="card"><button class="link" data-act="open-month" data-d="${x}"><b>${monthName(x)}</b></button>${grid(x)}</section>`).join('')}`;
-  else if (m === 'day') body = `${stepper(niceDate(ref), 'day')}${dayCard}`;
+  if (m === 'year') body = `${stepper(ref.slice(0, 4), 'year')}${Array.from({ length: 12 }, (_, i) => `${ref.slice(0, 4)}-${String(i + 1).padStart(2, '0')}-01`).map(x => `<section class="card"><button class="link" data-act="open-month" data-d="${x}"><b>${monthName(x)}</b></button>${grid(x)}</section>`).join('')}<section class="card">${legend}</section>`;
+  else if (m === 'day') body = `${stepper(niceDate(ref), 'day')}<section class="card">${details}</section>`;
   else {
     const coming = events.filter(e => e.date >= today).map(e => [e.date, short(e.date), e.title]);
     if (next && next >= today) coming.push([next, `${short(next)} – ${short(addDays(next, len - 1))}`, 'Period (estimate)']);
     coming.sort((a, b) => a[0].localeCompare(b[0]));
-    body = `${stepper(monthName(ref), 'month')}<section class="card">${grid(ref)}<p class="muted small"><span class="key e"></span> Event <span class="key n"></span> Note <span class="key l"></span> Daily entry<br>Solid pink: recorded period · dashed: expected (estimate)</p></section>
+    const log = [...cycles].reverse().map(c => `<div class="entry row"><span>${niceDate(c.start)}${c.end ? ' → ' + niceDate(c.end) : ''}</span><span><button class="link" data-act="edit-period" data-id="${c.id}">Edit</button><button class="link" data-act="del-period" data-id="${c.id}">Delete</button></span></div>`).join('');
+    body = `${stepper(monthName(ref), 'month')}<section class="card">${grid(ref)}${details}</section>
+      <section class="card"><h3 class="first">Phases</h3>${legend}</section>
       <section class="card"><h2>My cycle</h2>
-        ${line('Last period started', last ? `${niceDate(last.start)} <button class="link" data-act="edit-period" data-id="${last.id}">✎</button>` : '—')}
-        ${line('Next period expected', next ? niceDate(next) : '—')}
-        <div class="grid"><button data-act="new-period">+ Period</button><button data-act="next-period">Set next date</button></div>
-        <p class="muted small">Phases are estimates calculated from these dates.</p>
-        ${fold('periods', 'Period log', [...cycles].reverse().map(p => `<div class="entry row"><span>${niceDate(p.start)}${p.end ? ' → ' + niceDate(p.end) : ''}</span><span><button class="link" data-act="edit-period" data-id="${p.id}">Edit</button><button class="link" data-act="del-period" data-id="${p.id}">Delete</button></span></div>`).join('') || '<p class="muted">Empty.</p>')}</section>
-      ${dayCard}<section class="panel wrap"><h2>Coming up</h2>${coming.slice(0, 5).map(c => line(c[1], esc(c[2]))).join('') || '<p>Nothing planned yet.</p>'}</section>`;
+        <div class="cyc"><span class="muted">Last period</span><p class="big">${last ? niceDate(last.start) : '—'}</p>${last ? `<button class="link" data-act="edit-period" data-id="${last.id}">✎ Edit</button>` : ''}</div>
+        <div class="cyc"><span class="muted">Next period (estimate)</span><p class="big">${next ? niceDate(next) : '—'}</p>${last ? '<button class="link" data-act="next-period">✎ Edit</button>' : ''}</div>
+        <details class="logp" data-fold="periods" ${unfolded.has('periods') ? 'open' : ''}><summary>Log period</summary><button class="primary wide" data-act="new-period">+ Add period</button>${log}</details></section>
+      <section class="panel wrap"><h2>Coming up</h2>${coming.slice(0, 5).map(c => line(c[1], esc(c[2]))).join('') || '<p>Nothing planned yet.</p>'}</section>`;
   }
   return `${await header('calendar', 'Calendar')}${segs('calendar', ['month', 'day', 'year'])}${body}`;
 }
@@ -239,16 +273,17 @@ Object.assign(actions, {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), parts = [];
       recorder = new MediaRecorder(stream);
       recorder.ondataavailable = e => parts.push(e.data);
-      recorder.onstop = () => { draft.audio = new Blob(parts, { type: recorder.mimeType }); recorder = null; stream.getTracks().forEach(t => t.stop()); if (page === 'selftalk') render(); };
+      recorder.onstop = () => { draft.audio = new Blob(parts, { type: recorder.mimeType }); recorder = null; stream.getTracks().forEach(t => t.stop()); touchDraft(); render(); };
       recorder.start(); render();
     } catch { toast('Microphone permission was not given'); }
   },
-  'draft-remove': el => { if (!confirm('Remove it?')) return; if (el.dataset.i === 'audio') draft.audio = null; else draft.images.splice(+el.dataset.i, 1); render(); },
-  'save-entry': async () => {
+  'draft-remove': el => { if (!confirm('Remove it?')) return; if (el.dataset.i === 'audio') draft.audio = null; else draft.images.splice(+el.dataset.i, 1); touchDraft(); render(); },
+  done: async () => {
     await stopRecording();
     if (!draft.text.trim() && !draft.images.length && !draft.audio) return toast('Write or add something first');
-    await DB.put('journal', { id: uid(), date: dstr(new Date()), at: Date.now(), text: draft.text, tags: tagList(draft.tags), images: draft.images, ...(draft.audio ? { audio: draft.audio } : {}) });
-    draft = { text: '', tags: '', images: [], audio: null }; toast('Saved'); render();
+    const d = draft; draft = emptyDraft();
+    await DB.put('journal', { id: uid(), date: tab === 'today' ? day : dstr(new Date()), at: Date.now(), text: d.text, tags: tagList(d.tags), images: d.images, ...(d.audio ? { audio: d.audio } : {}) });
+    draftDirty = true; await flushNote(); toast('Saved in Self talk'); render();
   },
   'edit-entry': async el => { const e = await DB.get('journal', el.dataset.id);
     openSheet('Edit entry', `<label>Text<textarea name="text" dir="auto" rows="6">${esc(e.text)}</textarea></label><label>Tags<input name="tags" dir="auto" value="${esc((e.tags || []).join(', '))}"></label>`,
@@ -258,9 +293,13 @@ Object.assign(actions, {
   'edit-money': async el => moneyForm(await DB.get('money', el.dataset.id)),
   'del-money': el => remove('money', el.dataset.id, 'Delete this entry?'),
   receipt: async el => { const r = await DB.get('money', el.dataset.id); sheet.innerHTML = `<h2>Receipt</h2><img class="photo" src="${blobURL(r.receipt)}" alt="Receipt"><button class="wide" data-act="close">Close</button>`; sheet.showModal(); },
-  wheel: async () => { const k = 'wheel-' + weekStart(ref), cur = await setting(k) || [];
-    openSheet('My wheel', `<label>One goal on each line (up to 8)<textarea name="list" dir="auto" rows="8">${esc(cur.join('\n'))}</textarea></label>`,
-      async f => { const l = f.list.split('\n').map(x => x.trim()).filter(Boolean); if (l.length > 8) return 'Eight goals at most'; await saveSetting(k, l); }); },
+  'wheel-add': async () => { const name = $('#wheel-new').value.trim(); if (!name) return toast('Write the goal first'); await changeWheel(l => [...l, { id: uid(), name }]); },
+  'wheel-done': el => changeWheel(l => l.map(g => g.id === el.dataset.id ? { ...g, done: dstr(new Date()) } : g)),
+  'wheel-undo': el => changeWheel(l => l.map(g => g.id === el.dataset.id ? { id: g.id, name: g.name } : g)),
+  'wheel-del': el => { if (confirm('Delete this goal from the wheel?')) return changeWheel(l => l.filter(g => g.id !== el.dataset.id)); },
+  'wheel-edit': async el => { const item = (await getWheel()).find(g => g.id === el.dataset.id);
+    openSheet('Edit goal', `<label>Name<input name="name" dir="auto" value="${esc(item.name)}" required></label>`,
+      async f => { const name = f.name.trim(); if (!name) return 'Enter a name'; await saveSetting('wheel', (await getWheel()).map(g => g.id === item.id ? { ...g, name } : g)); }); },
   goal: el => goalForm(el.dataset.id),
   'del-goal': el => remove('goals', el.dataset.id, 'Delete this goal and its attachments?'),
   file: async el => {
@@ -282,10 +321,11 @@ Object.assign(actions, {
       const g = diffDays(f.next, last); if (g < 18 || g > 45) return 'Should be 18 to 45 days after your last period';
       await saveSetting('nextPeriod', f.next); }); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'st-text') draft.text = e.target.value; if (e.target.id === 'st-tags') draft.tags = e.target.value; });
+document.addEventListener('input', e => { if (e.target.id === 'st-text') draft.text = e.target.value; else if (e.target.id === 'st-tags') draft.tags = e.target.value; else return; touchDraft(); });
 document.addEventListener('change', async e => {
   const el = e.target;
-  if (el.matches('[data-draft]')) { for (const f of el.files) draft.images.push(await shrink(f)); render(); }
+  if (el.matches('[data-draft]')) { for (const f of el.files) draft.images.push(await shrink(f)); touchDraft(); render(); }
   else if (el.dataset.folderimg && el.files[0]) { await saveSetting('folderImg-' + el.dataset.folderimg, el.files[0]); toast('Saved'); }
 });
-applyTheme().then(loadHeadingFont).finally(render);
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'wheel-new') { e.preventDefault(); actions['wheel-add'](); } });
+applyTheme().then(loadFonts).then(loadDraft).finally(render);
