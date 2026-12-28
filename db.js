@@ -17,6 +17,9 @@ const MIGRATIONS = [
     db.createObjectStore('muscles', { keyPath: 'date' });
     for (const s of ['meals', 'money', 'events']) db.createObjectStore(s, { keyPath: 'id' }).createIndex('date', 'date');
     db.createObjectStore('goals', { keyPath: 'id' });
+  },
+  db => { // v4: adds only
+    db.createObjectStore('media', { keyPath: 'id' }); // movies, series, books, manga
   }
 ];
 // Photos, audio and files can sit inside arrays, so encode and decode at any depth.

@@ -1,7 +1,7 @@
 // Home folders and the five pages inside them.
-const FOLDERS = [['health', 'Health'], ['selftalk', 'Self talk'], ['money', 'Money'], ['goals', 'Goals'], ['calendar', 'Calendar']];
+const FOLDERS = [['health', 'Health'], ['selftalk', 'Self talk'], ['money', 'Money'], ['goals', 'Goals'], ['calendar', 'Calendar'], ['library', 'Library']];
 let ref = dstr(new Date());
-const mode = { health: 'week', money: 'month', goals: 'week', calendar: 'month' };
+const mode = { health: 'week', money: 'month', goals: 'week', calendar: 'month', library: 'movies' };
 
 function folderSVG(key) {
   const P = {
@@ -9,6 +9,7 @@ function folderSVG(key) {
     selftalk: ['#e8b4bd', '<path d="M8 30q14-20 22-4t20-2 18-8 14 12 30-6M12 55q18-16 26 0t24-6 22 8 26-10M10 76q20-14 34-2t28-4 36 2" stroke="#fff3f4" stroke-width="2.5" fill="none" stroke-linecap="round"/>'],
     money: ['#4a0f1d', '<pattern id="p-money" width="18" height="14" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="15" height="11" rx="5" fill="#6e1e34" stroke="#2b070f"/></pattern><rect width="120" height="90" fill="url(#p-money)"/>'],
     goals: ['#d9cec6', '<pattern id="p-goals" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="7" fill="none" stroke="#1d1718" stroke-width="2.5" stroke-dasharray="3 2"/><circle cx="10" cy="10" r="2.5" fill="#1d1718"/><circle r="4" fill="#1d1718"/><circle cx="20" cy="20" r="4" fill="#1d1718"/></pattern><rect width="120" height="90" fill="url(#p-goals)"/>'],
+    library: ['#8c6f72', '<path d="M14 90V34h12v56M30 90V26h9v64M43 90V40h15v50M62 90V30h10v60M77 90V44h13v46M96 90l-8-52 11-2 9 54" fill="#f2e4e0" stroke="#3a2929" stroke-width="1.5"/>'],
     calendar: ['#2a1a12', '<pattern id="p-cal" width="13" height="19" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="10" height="16" rx="4" fill="#4a3022" stroke="#160d08"/></pattern><rect width="120" height="90" fill="url(#p-cal)"/>']
   }[key];
   return `<svg class="folder" viewBox="0 0 120 90"><clipPath id="c-${key}"><path d="M4 12q0-8 8-8h28q6 0 9 6l3 5h56q8 0 8 8v55q0 8-8 8H12q-8 0-8-8z"/></clipPath><g clip-path="url(#c-${key})"><rect width="120" height="90" fill="${P[0]}"/>${P[1]}<path d="M0 24H120" stroke="#00000055" stroke-width="2"/></g></svg>`;
@@ -16,7 +17,7 @@ function folderSVG(key) {
 async function folderPic(key) { const b = await setting('folderImg-' + key); return b ? `<img class="folder" src="${blobURL(b)}" alt="">` : folderSVG(key); }
 
 async function homeHTML() {
-  if (page) return { health: healthHTML, selftalk: selftalkHTML, money: moneyHTML, goals: goalsHTML, calendar: calendarHTML }[page]();
+  if (page) return { health: healthHTML, selftalk: selftalkHTML, money: moneyHTML, goals: goalsHTML, calendar: calendarHTML, library: libraryHTML }[page]();
   const cards = await Promise.all(FOLDERS.map(async ([k, n]) => `<button class="fcard" data-act="go" data-page="${k}">${await folderPic(k)}<span>${n}</span></button>`));
   return `<p class="kicker">My planner</p><h1>Home</h1><div class="folders">${cards.join('')}</div>`;
 }
@@ -119,19 +120,41 @@ function moneyForm(r) {
 
 /* ---------- Goals ---------- */
 const WHEEL = ['#3a2929', '#6e1e34', '#a66f78', '#d8b1b6', '#8c6f72', '#f2e4e0', '#9c4a5c', '#c9a3a8'];
+function wrapWords(s, max) {
+  const out = [''];
+  for (let w of s.trim().split(/\s+/)) {
+    while (w.length > max) { if (out[out.length - 1]) out.push(''); out[out.length - 1] = w.slice(0, max); w = w.slice(max); if (w) out.push(''); }
+    const last = out[out.length - 1];
+    if (last && (last + ' ' + w).length > max) out.push(w); else out[out.length - 1] = last ? (w ? last + ' ' + w : last) : w;
+  }
+  return out;
+}
+// Whole goal, never cut: upright lines for up to 8 slices, along the spoke for 9-16, numbers beyond.
+function wheelLabel(name, i, n, mid) {
+  if (n > 16) return { lines: [String(i + 1)], size: n > 30 ? 8 : 11, r: 140, turn: 0 };
+  const upright = n <= 8;
+  const room = upright ? [110, 130, 110, 105, 90, 72, 60, 54][n - 1] : 2 * Math.PI / n * 100;
+  let size = upright ? 12.5 : 10.5, lines;
+  for (;;) {
+    lines = wrapWords(name, upright ? Math.floor((n <= 6 ? 100 : 74) / (size * .52)) : Math.floor(108 / (size * .5)));
+    if (lines.length * size * 1.25 <= room || size <= 6) break;
+    size -= .5;
+  }
+  const deg = mid * 180 / Math.PI;
+  return { lines, size, r: upright ? (n === 1 ? 100 : 108) : 106, turn: upright ? 0 : Math.cos(mid) < 0 ? deg + 180 : deg };
+}
 function wheelSVG(list) {
   if (!list.length) return '<p class="muted">Your wheel is empty. Add your goals below.</p>';
   const n = list.length, step = 2 * Math.PI / n, pt = (a, r) => `${170 + r * Math.cos(a)} ${170 + r * Math.sin(a)}`;
   let colors = list.map((_, i) => i % WHEEL.length);
   if (n > 1 && colors[n - 1] === colors[0]) colors[n - 1] = 3; // first and last slices touch
   return `<svg class="wheel" viewBox="0 0 340 340">${list.map((g, i) => {
-    const a = -Math.PI / 2 + i * step, mid = a + step / 2, deg = mid * 180 / Math.PI, [x, y] = pt(mid, 102).split(' ');
+    const a = -Math.PI / 2 + i * step, mid = n === 1 ? -Math.PI / 2 : a + step / 2;
     const fill = [3, 5, 7].includes(colors[i]) ? '#3a2929' : '#fff';
-    const shape = n === 1 ? `<circle cx="170" cy="170" r="150" fill="${WHEEL[0]}"/>` : `<path d="M170 170L${pt(a, 150)}A150 150 0 0 1 ${pt(a + step, 150)}Z" fill="${WHEEL[colors[i]]}" stroke="#fff" stroke-width="${n > 30 ? 1 : 3}"/>`;
-    const label = n > 16 ? String(i + 1) : g.name.length > 14 ? g.name.slice(0, 13) + '…' : g.name;
-    const turn = n > 4 && n <= 16 ? ` transform="rotate(${Math.cos(mid) < 0 ? deg + 180 : deg} ${x} ${y})"` : '';
-    return `${shape}<text x="${n === 1 ? 170 : x}" y="${n === 1 ? 80 : +y + 4}" style="fill:${fill};font-size:${n > 30 ? 8 : n > 10 ? 11 : 13}px"${turn}>${esc(label)}</text>`;
-  }).join('')}<circle cx="170" cy="170" r="44" fill="#fff" stroke="#3a2929"/><text x="170" y="175" style="fill:#3a2929">My goals</text></svg>`;
+    const shape = n === 1 ? `<circle cx="170" cy="170" r="164" fill="${WHEEL[0]}"/>` : `<path d="M170 170L${pt(a, 164)}A164 164 0 0 1 ${pt(a + step, 164)}Z" fill="${WHEEL[colors[i]]}" stroke="#fff" stroke-width="${n > 30 ? 1 : 3}"/>`;
+    const l = wheelLabel(g.name, i, n, mid), [x, y] = pt(mid, l.r).split(' '), dir = /[\u0590-\u08ff]/.test(g.name) ? 'rtl' : 'ltr';
+    return `${shape}<g transform="translate(${x} ${y}) rotate(${l.turn})">${l.lines.map((s, k) => `<text x="0" y="${(k - (l.lines.length - 1) / 2) * l.size * 1.25 + l.size * .35}" direction="${dir}" style="fill:${fill};font-size:${l.size}px">${esc(s)}</text>`).join('')}</g>`;
+  }).join('')}<circle cx="170" cy="170" r="40" fill="#fff" stroke="#3a2929"/><text x="170" y="175" style="fill:#3a2929">My goals</text></svg>`;
 }
 // One wheel for all time. Older weekly wheels are read once and left untouched.
 async function getWheel() {
@@ -148,7 +171,8 @@ async function wheelCard(goals) {
   const open = all.filter(g => !g.done && !finished.has(same(g.name))), done = all.filter(g => g.done);
   return `<section class="card"><h2>My Wheel</h2>${wheelSVG(open)}
     <div class="addrow"><input id="wheel-new" dir="auto" autocomplete="off" placeholder="New goal"><button class="primary" data-act="wheel-add">+ Add</button></div>
-    ${open.map((g, i) => `<div class="entry row"><span dir="auto">${i + 1}. ${esc(g.name)}</span><span class="nowrap"><button class="link" data-act="wheel-done" data-id="${g.id}">✓ Done</button><button class="link" data-act="wheel-edit" data-id="${g.id}" aria-label="Edit">✎</button><button class="link" data-act="wheel-del" data-id="${g.id}" aria-label="Delete">✕</button></span></div>`).join('')}
+    ${open.length ? `<details class="logp" data-fold="wheellist" ${unfolded.has('wheellist') ? 'open' : ''}><summary>Goals list (${open.length})</summary>` : ''}
+    ${open.map((g, i) => `<div class="entry row"><span dir="auto">${i + 1}. ${esc(g.name)}</span><span class="nowrap"><button class="link" data-act="wheel-done" data-id="${g.id}">✓ Done</button><button class="link" data-act="wheel-edit" data-id="${g.id}" aria-label="Edit">✎</button><button class="link" data-act="wheel-del" data-id="${g.id}" aria-label="Delete">✕</button></span></div>`).join('')}${open.length ? '</details>' : ''}
     ${done.length ? `<details class="logp" data-fold="wheeldone" ${unfolded.has('wheeldone') ? 'open' : ''}><summary>Completed (${done.length})</summary>${done.map(g => `<div class="entry row"><span dir="auto">${esc(g.name)}<br><span class="muted">${niceDate(g.done)}</span></span><span class="nowrap"><button class="link" data-act="wheel-undo" data-id="${g.id}">Put back</button><button class="link" data-act="wheel-del" data-id="${g.id}">✕</button></span></div>`).join('')}</details>` : ''}</section>`;
 }
 const changeWheel = async fn => { await saveSetting('wheel', fn(await getWheel())); render(); };
@@ -261,7 +285,34 @@ function eventForm(e) {
 
 /* ---------- Actions ---------- */
 const stopRecording = () => new Promise(r => { if (!recorder) return r(); recorder.addEventListener('stop', () => setTimeout(r, 0)); recorder.stop(); });
+const LIB = { movies: 'Movies', series: 'Series', books: 'Books', manga: 'Manga' };
+const mediaRow = m => `<div class="media ${m.done ? 'isdone' : ''}"><button class="dot ${m.done ? 'on' : ''}" data-act="media-check" data-id="${esc(m.id)}" aria-label="${m.done ? 'Not finished' : 'Finished'}" aria-pressed="${!!m.done}">${m.done ? '✓' : ''}</button><button class="mname" dir="auto" data-act="media-edit" data-id="${esc(m.id)}">${esc(m.name)}</button><span dir="auto">${esc(m.rating)}</span><span dir="auto">${esc(m.platform)}</span></div>`;
+async function libraryHTML() {
+  const cat = mode.library, all = (await DB.all('media')).filter(m => m.cat === cat).sort((a, b) => a.order - b.order);
+  const open = all.filter(m => !m.done), done = all.filter(m => m.done).sort((a, b) => b.done.localeCompare(a.done) || a.order - b.order);
+  const head = '<div class="media mhead"><span></span><span>Name</span><span>Rating</span><span>Platform</span></div>', key = 'lib-' + cat;
+  return `${await header('library', 'Library')}${segs('library', Object.keys(LIB))}
+    <section class="card"><h2>${LIB[cat]}</h2><p class="muted">${open.length} to go · ${done.length} completed</p>
+    <button class="primary wide" data-act="media-new">+ Add</button>
+    ${open.length ? head + open.map(mediaRow).join('') : '<p class="muted">Nothing on this list yet.</p>'}</section>
+    ${done.length ? `<details class="card" data-fold="${key}" ${unfolded.has(key) ? 'open' : ''}><summary><h2>Completed (${done.length})</h2></summary>${head}${done.map(mediaRow).join('')}</details>` : ''}`;
+}
+function mediaForm(m) {
+  const item = m || { cat: mode.library, name: '', rating: '', platform: '' };
+  openSheet(m ? 'Edit' : 'Add to Library', `<label>Name<input name="name" dir="auto" autocomplete="off" value="${esc(item.name)}" required></label>
+    <label>Rating<input name="rating" dir="auto" autocomplete="off" value="${esc(item.rating)}"></label>
+    <label>Platform<input name="platform" dir="auto" autocomplete="off" list="platforms" value="${esc(item.platform)}"></label>
+    <datalist id="platforms">${['Netflix', 'YouTube', 'Prime Video', 'Disney+', 'Shahid', 'Viki', 'Kindle', 'Webtoon'].map(p => `<option value="${p}">`).join('')}</datalist>
+    <label>List<select name="cat">${Object.entries(LIB).map(([k, n]) => `<option value="${k}" ${k === item.cat ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    ${m ? `<button class="wide" type="button" data-act="media-del" data-id="${esc(m.id)}">Delete</button>` : ''}`,
+    async f => { const name = f.name.trim(); if (!name) return 'Enter a name';
+      await DB.put('media', { id: m?.id || uid(), done: m?.done || '', order: m?.order ?? Date.now(), cat: f.cat, name, rating: f.rating.trim(), platform: f.platform.trim() }); mode.library = f.cat; });
+}
 Object.assign(actions, {
+  'media-new': () => mediaForm(),
+  'media-edit': async el => mediaForm(await DB.get('media', el.dataset.id)),
+  'media-check': async el => { const m = await DB.get('media', el.dataset.id); await DB.put('media', { ...m, done: m.done ? '' : dstr(new Date()) }); render(); },
+  'media-del': async el => { if (!confirm('Delete this from your Library?')) return; await DB.del('media', el.dataset.id); sheet.close(); render(); },
   go: async el => { await stopRecording(); tab = 'home'; page = el.dataset.page || ''; ref = day; await render(); scrollTo(0, 0); },
   mode: el => { mode[el.dataset.key] = el.dataset.m; render(); },
   step: el => { const n = +el.dataset.n, u = el.dataset.u; ref = u === 'day' ? addDays(ref, n) : u === 'week' ? addDays(ref, 7 * n) : u === 'month' ? addMonths(ref, n) : addMonths(ref, 12 * n); render(); },
